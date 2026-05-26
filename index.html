@@ -1,0 +1,749 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#1f1a14" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Travelers' Ledger" />
+  <title>Travelers' Ledger</title>
+
+  <!-- PWA manifest, defined inline so this is truly one file -->
+  <link rel="manifest" href='data:application/manifest+json;charset=utf-8,{"name":"Travelers Ledger","short_name":"Ledger","start_url":".","display":"standalone","background_color":"%23ebe0c8","theme_color":"%231f1a14","icons":[{"src":"data:image/svg+xml;utf8,<svg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 192 192%27><rect width=%27192%27 height=%27192%27 fill=%27%231f1a14%27/><text x=%2796%27 y=%27120%27 font-size=%27110%27 text-anchor=%27middle%27 fill=%27%23faf4e3%27 font-family=%27Georgia%27>%E2%9C%A6</text></svg>","sizes":"192x192","type":"image/svg+xml"}]}' />
+
+  <link rel="icon" href='data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="%231f1a14"/><text x="32" y="44" font-size="40" text-anchor="middle" fill="%23faf4e3" font-family="Georgia">✦</text></svg>' />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
+
+  <style>
+    html, body, #root { margin: 0; padding: 0; min-height: 100%; }
+    body {
+      background: radial-gradient(ellipse at top, #f3ead7 0%, #ebe0c8 60%, #e2d4b6 100%);
+      font-family: 'EB Garamond', Georgia, serif;
+      color: #1f1a14;
+      -webkit-tap-highlight-color: transparent;
+    }
+    input, select, textarea, button { font-family: inherit; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <!-- React + ReactDOM via CDN (no build step needed) -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <!-- Babel translates JSX in the browser. Slower than a real build but fine for personal use. -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <script type="text/babel" data-presets="react">
+    const { useState, useEffect, useMemo } = React;
+
+    // ---------- localStorage wrapper that mimics window.storage from the artifact ----------
+    // Inside the artifact we had window.storage; in a real browser we use localStorage.
+    const storage = {
+      get: async (key) => {
+        const value = localStorage.getItem(key);
+        return value === null ? null : { value };
+      },
+      set: async (key, value) => {
+        localStorage.setItem(key, value);
+      },
+    };
+
+    const STORAGE_KEY = "trip-ledger-v4";
+    const RATES_KEY = "trip-ledger-rates-v4";
+    const RATES_TTL_MS = 6 * 60 * 60 * 1000;
+
+    const CURRENCIES = [
+      { code: "EUR", symbol: "€", name: "Euro" },
+      { code: "USD", symbol: "$", name: "US Dollar" },
+      { code: "TRY", symbol: "₺", name: "Turkish Lira" },
+      { code: "GBP", symbol: "£", name: "British Pound" },
+      { code: "JPY", symbol: "¥", name: "Japanese Yen" },
+      { code: "CHF", symbol: "Fr", name: "Swiss Franc" },
+      { code: "CAD", symbol: "C$", name: "Canadian Dollar" },
+      { code: "AUD", symbol: "A$", name: "Australian Dollar" },
+      { code: "CNY", symbol: "¥", name: "Chinese Yuan" },
+      { code: "KRW", symbol: "₩", name: "Korean Won" },
+      { code: "INR", symbol: "₹", name: "Indian Rupee" },
+      { code: "RUB", symbol: "₽", name: "Russian Ruble" },
+      { code: "AED", symbol: "د.إ", name: "UAE Dirham" },
+      { code: "SAR", symbol: "﷼", name: "Saudi Riyal" },
+      { code: "THB", symbol: "฿", name: "Thai Baht" },
+      { code: "SGD", symbol: "S$", name: "Singapore Dollar" },
+      { code: "HKD", symbol: "HK$", name: "Hong Kong Dollar" },
+      { code: "MXN", symbol: "Mex$", name: "Mexican Peso" },
+      { code: "BRL", symbol: "R$", name: "Brazilian Real" },
+      { code: "SEK", symbol: "kr", name: "Swedish Krona" },
+      { code: "NOK", symbol: "kr", name: "Norwegian Krone" },
+      { code: "DKK", symbol: "kr", name: "Danish Krone" },
+      { code: "PLN", symbol: "zł", name: "Polish Zloty" },
+      { code: "CZK", symbol: "Kč", name: "Czech Koruna" },
+      { code: "HUF", symbol: "Ft", name: "Hungarian Forint" },
+      { code: "RON", symbol: "lei", name: "Romanian Leu" },
+      { code: "BGN", symbol: "лв", name: "Bulgarian Lev" },
+      { code: "ZAR", symbol: "R", name: "South African Rand" },
+      { code: "EGP", symbol: "£", name: "Egyptian Pound" },
+      { code: "ILS", symbol: "₪", name: "Israeli Shekel" },
+    ];
+    const CURRENCY_MAP = Object.fromEntries(CURRENCIES.map((c) => [c.code, c]));
+    const symbolOf = (code) => (CURRENCY_MAP[code]?.symbol || code + " ");
+
+    const FALLBACK_RATES_EUR = {
+      EUR: 1, USD: 1.08, TRY: 46.5, GBP: 0.85, JPY: 168, CHF: 0.95,
+      CAD: 1.48, AUD: 1.63, CNY: 7.82, KRW: 1480, INR: 91, RUB: 99,
+      AED: 3.97, SAR: 4.05, THB: 39, SGD: 1.46, HKD: 8.45, MXN: 21.5,
+      BRL: 5.5, SEK: 11.3, NOK: 11.5, DKK: 7.46, PLN: 4.3, CZK: 25.2,
+      HUF: 390, RON: 4.97, BGN: 1.96, ZAR: 19.8, EGP: 52, ILS: 3.95,
+    };
+
+    const ratesUrls = (baseLower) => [
+      `https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/${baseLower}.json`,
+      `https://latest.currency-api.pages.dev/v1/currencies/${baseLower}.json`,
+    ];
+
+    const parseRatesResponse = (data, baseUpper) => {
+      const baseLower = baseUpper.toLowerCase();
+      if (data && data[baseLower] && typeof data[baseLower] === "object") {
+        const upper = {};
+        for (const k in data[baseLower]) upper[k.toUpperCase()] = data[baseLower][k];
+        upper[baseUpper] = 1;
+        return { rates: upper, date: data.date };
+      }
+      return null;
+    };
+
+    const encodeTrip = (trip) => {
+      const payload = { v: 1, trip, exportedAt: Date.now() };
+      const json = JSON.stringify(payload);
+      const b64 = btoa(unescape(encodeURIComponent(json)));
+      return `TRIP-${b64}`;
+    };
+    const decodeTrip = (code) => {
+      try {
+        let clean = code.trim();
+        if (clean.startsWith("TRIP-")) clean = clean.slice(5);
+        const json = decodeURIComponent(escape(atob(clean)));
+        const data = JSON.parse(json);
+        if (!data || !data.trip) return null;
+        return data.trip;
+      } catch (e) { return null; }
+    };
+
+    const newTrip = (name = "Untitled Journey") => ({
+      id: crypto.randomUUID(), name, createdAt: Date.now(),
+      baseCurrency: "EUR", people: [], expenses: [],
+    });
+
+    // Simple inline icon components (so we don't need lucide-react)
+    const Icon = ({ children, size = 16 }) => (
+      <span style={{ display: "inline-flex", width: size, height: size, alignItems: "center", justifyContent: "center", fontSize: size * 0.9, lineHeight: 1 }}>{children}</span>
+    );
+    const I = {
+      plus: (p) => <Icon {...p}>＋</Icon>,
+      x: (p) => <Icon {...p}>✕</Icon>,
+      receipt: (p) => <Icon {...p}>📜</Icon>,
+      users: (p) => <Icon {...p}>👥</Icon>,
+      scale: (p) => <Icon {...p}>⚖</Icon>,
+      trash: (p) => <Icon {...p}>🗑</Icon>,
+      check: (p) => <Icon {...p}>✓</Icon>,
+      refresh: (p) => <Icon {...p}>↻</Icon>,
+      globe: (p) => <Icon {...p}>🌐</Icon>,
+      warn: (p) => <Icon {...p}>⚠</Icon>,
+      share: (p) => <Icon {...p}>↗</Icon>,
+      download: (p) => <Icon {...p}>⬇</Icon>,
+      arrow: (p) => <Icon {...p}>←</Icon>,
+      compass: (p) => <Icon {...p}>✦</Icon>,
+      copy: (p) => <Icon {...p}>⎘</Icon>,
+    };
+
+    function App() {
+      const [trips, setTrips] = useState([]);
+      const [currentTripId, setCurrentTripId] = useState(null);
+      const [displayCurrency, setDisplayCurrency] = useState("EUR");
+      const [loaded, setLoaded] = useState(false);
+
+      const [rates, setRates] = useState(null);
+      const [ratesLoading, setRatesLoading] = useState(false);
+      const [ratesSource, setRatesSource] = useState(null);
+
+      const [view, setView] = useState("ledger");
+      const [newPersonName, setNewPersonName] = useState("");
+      const [importText, setImportText] = useState("");
+      const [importError, setImportError] = useState("");
+      const [copyStatus, setCopyStatus] = useState("");
+
+      const [expenseDesc, setExpenseDesc] = useState("");
+      const [expenseAmount, setExpenseAmount] = useState("");
+      const [expenseCurrency, setExpenseCurrency] = useState("EUR");
+      const [payerId, setPayerId] = useState(null);
+      const [splitAmong, setSplitAmong] = useState([]);
+
+      const currentTrip = trips.find((t) => t.id === currentTripId) || null;
+
+      const updateCurrentTrip = (mutator) => {
+        setTrips((prev) => prev.map((t) => (t.id === currentTripId ? mutator({ ...t }) : t)));
+      };
+
+      const buildFallbackRates = (base) => {
+        const eurPerBase = FALLBACK_RATES_EUR[base];
+        if (!eurPerBase) return null;
+        const out = {};
+        for (const code in FALLBACK_RATES_EUR) out[code] = FALLBACK_RATES_EUR[code] / eurPerBase;
+        out[base] = 1;
+        return out;
+      };
+
+      useEffect(() => {
+        (async () => {
+          try {
+            const res = await storage.get(STORAGE_KEY);
+            if (res && res.value) {
+              const data = JSON.parse(res.value);
+              setTrips(data.trips || []);
+              setCurrentTripId(data.currentTripId || null);
+              setDisplayCurrency(data.displayCurrency || "EUR");
+            }
+          } catch (e) {}
+          try {
+            const r = await storage.get(RATES_KEY);
+            if (r && r.value) {
+              setRates(JSON.parse(r.value));
+              setRatesSource("cached");
+            }
+          } catch (e) {}
+          setLoaded(true);
+        })();
+      }, []);
+
+      useEffect(() => {
+        if (!loaded) return;
+        storage.set(STORAGE_KEY, JSON.stringify({ trips, currentTripId, displayCurrency }));
+      }, [trips, currentTripId, displayCurrency, loaded]);
+
+      const ensureRates = async (force = false) => {
+        if (!currentTrip) return;
+        const base = currentTrip.baseCurrency;
+        const haveFreshLive = rates && rates.base === base && rates.source === "live" && Date.now() - rates.fetchedAt < RATES_TTL_MS;
+        if (!force && haveFreshLive) return;
+
+        setRatesLoading(true);
+        const urls = ratesUrls(base.toLowerCase());
+        let gotLive = false;
+        for (const url of urls) {
+          try {
+            const r = await fetch(url);
+            if (!r.ok) continue;
+            const data = await r.json();
+            const parsed = parseRatesResponse(data, base);
+            if (!parsed) continue;
+            const next = { base, rates: parsed.rates, fetchedAt: Date.now(), date: parsed.date, source: "live" };
+            setRates(next);
+            setRatesSource("live");
+            try { await storage.set(RATES_KEY, JSON.stringify(next)); } catch (e) {}
+            gotLive = true;
+            break;
+          } catch (err) {}
+        }
+        if (!gotLive) {
+          const cachedMatchesBase = rates && rates.base === base;
+          if (cachedMatchesBase) setRatesSource("cached");
+          else {
+            const fb = buildFallbackRates(base);
+            if (fb) {
+              setRates({ base, rates: fb, fetchedAt: Date.now(), date: "approximate", source: "fallback" });
+              setRatesSource("fallback");
+            }
+          }
+        }
+        setRatesLoading(false);
+      };
+
+      useEffect(() => {
+        if (loaded && currentTrip) ensureRates(false);
+      }, [loaded, currentTripId, currentTrip?.baseCurrency]);
+
+      const convert = (amount, from, to) => {
+        if (from === to) return amount;
+        if (!rates || !currentTrip || rates.base !== currentTrip.baseCurrency) return null;
+        const r = rates.rates;
+        let inBase;
+        if (from === currentTrip.baseCurrency) inBase = amount;
+        else if (r[from]) inBase = amount / r[from];
+        else return null;
+        if (to === currentTrip.baseCurrency) return inBase;
+        if (r[to]) return inBase * r[to];
+        return null;
+      };
+
+      const createNewTrip = () => {
+        const t = newTrip();
+        setTrips([t, ...trips]);
+        setCurrentTripId(t.id);
+        setDisplayCurrency(t.baseCurrency);
+        setView("people");
+      };
+      const deleteTrip = (id) => {
+        if (!confirm("Delete this trip and all its expenses?")) return;
+        setTrips(trips.filter((t) => t.id !== id));
+        if (currentTripId === id) setCurrentTripId(null);
+      };
+      const openTrip = (id) => {
+        setCurrentTripId(id);
+        const t = trips.find((x) => x.id === id);
+        if (t) setDisplayCurrency(t.baseCurrency);
+        setView("ledger");
+      };
+      const importTrip = () => {
+        setImportError("");
+        const decoded = decodeTrip(importText);
+        if (!decoded) { setImportError("Couldn't read this invite code. Check it's complete and try again."); return; }
+        const imported = { ...decoded, id: crypto.randomUUID(), importedAt: Date.now() };
+        setTrips([imported, ...trips]);
+        setCurrentTripId(imported.id);
+        setDisplayCurrency(imported.baseCurrency || "EUR");
+        setImportText("");
+        setView("ledger");
+      };
+      const copyInviteCode = async () => {
+        if (!currentTrip) return;
+        const code = encodeTrip(currentTrip);
+        try { await navigator.clipboard.writeText(code); setCopyStatus("Copied!"); }
+        catch (e) { setCopyStatus("Select & copy manually"); }
+        setTimeout(() => setCopyStatus(""), 2000);
+      };
+
+      const addPerson = () => {
+        if (!currentTrip) return;
+        const name = newPersonName.trim();
+        if (!name) return;
+        if (currentTrip.people.some((p) => p.name.toLowerCase() === name.toLowerCase())) { setNewPersonName(""); return; }
+        updateCurrentTrip((t) => ({ ...t, people: [...t.people, { id: crypto.randomUUID(), name }] }));
+        setNewPersonName("");
+      };
+      const removePerson = (id) => {
+        if (!currentTrip) return;
+        const involved = currentTrip.expenses.some((e) => e.payerId === id || e.splitAmong.includes(id));
+        if (involved) { alert("This person is in an expense. Delete those expenses first."); return; }
+        updateCurrentTrip((t) => ({ ...t, people: t.people.filter((p) => p.id !== id) }));
+      };
+      const openAddExpense = () => {
+        if (!currentTrip) return;
+        if (currentTrip.people.length < 2) { alert("Add at least two people first."); setView("people"); return; }
+        setExpenseDesc(""); setExpenseAmount(""); setExpenseCurrency(currentTrip.baseCurrency);
+        setPayerId(null); setSplitAmong(currentTrip.people.map((p) => p.id));
+        setView("add");
+      };
+      const saveExpense = () => {
+        if (!currentTrip) return;
+        const amount = parseFloat(expenseAmount);
+        if (!payerId || !amount || amount <= 0 || splitAmong.length === 0) return;
+        updateCurrentTrip((t) => ({
+          ...t,
+          expenses: [{ id: crypto.randomUUID(), desc: expenseDesc.trim() || "Expense", amount, currency: expenseCurrency, payerId, splitAmong: [...splitAmong], timestamp: Date.now() }, ...t.expenses],
+        }));
+        setView("ledger");
+      };
+      const deleteExpense = (id) => updateCurrentTrip((t) => ({ ...t, expenses: t.expenses.filter((e) => e.id !== id) }));
+      const toggleSplit = (id) => setSplitAmong(splitAmong.includes(id) ? splitAmong.filter((x) => x !== id) : [...splitAmong, id]);
+
+      const { balances, excludedExpenseCount } = useMemo(() => {
+        if (!currentTrip) return { balances: {}, excludedExpenseCount: 0 };
+        const map = Object.fromEntries(currentTrip.people.map((p) => [p.id, 0]));
+        let excluded = 0;
+        for (const e of currentTrip.expenses) {
+          if (map[e.payerId] === undefined) continue;
+          const amtInBase = e.currency === currentTrip.baseCurrency ? e.amount : convert(e.amount, e.currency, currentTrip.baseCurrency);
+          if (amtInBase === null) { excluded++; continue; }
+          map[e.payerId] += amtInBase;
+          const share = amtInBase / e.splitAmong.length;
+          for (const pid of e.splitAmong) if (map[pid] !== undefined) map[pid] -= share;
+        }
+        return { balances: map, excludedExpenseCount: excluded };
+      }, [currentTrip, rates]);
+
+      const settlements = useMemo(() => {
+        if (!currentTrip) return [];
+        const debtors = [], creditors = [];
+        for (const p of currentTrip.people) {
+          const b = balances[p.id];
+          if (b < -0.01) debtors.push({ id: p.id, name: p.name, amount: -b });
+          else if (b > 0.01) creditors.push({ id: p.id, name: p.name, amount: b });
+        }
+        debtors.sort((a, b) => b.amount - a.amount);
+        creditors.sort((a, b) => b.amount - a.amount);
+        const out = [];
+        let i = 0, j = 0;
+        while (i < debtors.length && j < creditors.length) {
+          const pay = Math.min(debtors[i].amount, creditors[j].amount);
+          out.push({ from: debtors[i].name, to: creditors[j].name, amount: pay });
+          debtors[i].amount -= pay; creditors[j].amount -= pay;
+          if (debtors[i].amount < 0.01) i++;
+          if (creditors[j].amount < 0.01) j++;
+        }
+        return out;
+      }, [balances, currentTrip]);
+
+      const fmtNative = (amt, code) => {
+        const sym = symbolOf(code);
+        const noDecimals = ["JPY", "KRW", "HUF"].includes(code);
+        const abs = Math.abs(amt);
+        const num = noDecimals ? Math.round(abs).toString() : abs.toFixed(2);
+        return `${amt < 0 ? "-" : ""}${sym}${num}`;
+      };
+      const fmtDisplay = (amtInBase) => {
+        if (!currentTrip) return "";
+        if (currentTrip.baseCurrency === displayCurrency) return fmtNative(amtInBase, displayCurrency);
+        const v = convert(amtInBase, currentTrip.baseCurrency, displayCurrency);
+        if (v === null) return `${fmtNative(amtInBase, currentTrip.baseCurrency)} (no rate)`;
+        return fmtNative(v, displayCurrency);
+      };
+      const nameOf = (id) => currentTrip?.people.find((p) => p.id === id)?.name || "?";
+
+      const ratesFreshness = (() => {
+        if (!rates) return "loading…";
+        if (rates.source === "fallback") return "approx";
+        const ageH = (Date.now() - rates.fetchedAt) / (1000 * 60 * 60);
+        if (ageH < 1) return "fresh";
+        if (ageH < 24) return `${Math.floor(ageH)}h ago`;
+        return `${Math.floor(ageH / 24)}d ago`;
+      })();
+      const ratesBannerColor = ratesSource === "live" ? "#2d5a2a" : ratesSource === "cached" ? "#7a5c1a" : "#a4321a";
+      const ratesBannerLabel = ratesSource === "live" ? "LIVE" : ratesSource === "cached" ? "CACHED" : ratesSource === "fallback" ? "OFFLINE · APPROX" : "—";
+
+      const styles = (
+        <style>{`
+          .mono { font-family: 'JetBrains Mono', monospace; }
+          .stamp { border: 1.5px solid #1f1a14; padding: 4px 10px; font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: 0.15em; text-transform: uppercase; display: inline-block; transform: rotate(-2deg); }
+          .card { background: #faf4e3; border: 1px solid #1f1a14; border-radius: 2px; box-shadow: 3px 3px 0 #1f1a14; }
+          .btn { background: #1f1a14; color: #faf4e3; border: none; padding: 14px 18px; font-family: 'JetBrains Mono', monospace; font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; cursor: pointer; border-radius: 2px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+          .btn:active { transform: translate(1px, 1px); }
+          .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+          .btn-ghost { background: transparent; color: #1f1a14; border: 1px solid #1f1a14; }
+          .input { background: transparent; border: none; border-bottom: 1.5px solid #1f1a14; padding: 10px 0; font-size: 18px; font-family: 'EB Garamond', Georgia, serif; color: #1f1a14; width: 100%; outline: none; box-sizing: border-box; }
+          .input::placeholder { color: #8a7c5e; font-style: italic; }
+          .chip { padding: 8px 12px; border: 1px solid #1f1a14; font-family: 'JetBrains Mono', monospace; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer; background: transparent; color: #1f1a14; border-radius: 999px; }
+          .chip.active { background: #1f1a14; color: #faf4e3; }
+          .label { font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase; color: #5c5142; margin-bottom: 8px; }
+          .ccy-select { background: #faf4e3; border: 1px solid #1f1a14; padding: 8px 10px; font-family: 'JetBrains Mono', monospace; font-size: 12px; letter-spacing: 0.08em; color: #1f1a14; border-radius: 2px; cursor: pointer; }
+          .warn { background: #fde8d8; border: 1px solid #a4321a; padding: 10px 12px; display: flex; align-items: flex-start; gap: 8px; font-size: 12px; line-height: 1.4; color: #5a1a0a; border-radius: 2px; }
+          .code-box { background: #faf4e3; border: 1px dashed #1f1a14; padding: 12px; font-family: 'JetBrains Mono', monospace; font-size: 10px; word-break: break-all; max-height: 200px; overflow-y: auto; line-height: 1.5; }
+          textarea.input { font-family: 'JetBrains Mono', monospace; font-size: 11px; border: 1px solid #1f1a14; padding: 10px; min-height: 120px; resize: vertical; }
+          * { box-sizing: border-box; }
+        `}</style>
+      );
+
+      const wrapper = (children) => (
+        <div style={{ minHeight: "100vh" }}>
+          {styles}
+          <div style={{ maxWidth: 480, margin: "0 auto", padding: "24px 20px 100px" }}>{children}</div>
+        </div>
+      );
+
+      if (!currentTrip || view === "trips") {
+        return wrapper(
+          <React.Fragment>
+            <header style={{ textAlign: "center", marginBottom: 24 }}>
+              <div className="stamp" style={{ marginBottom: 12 }}>✦ Travelers' Ledger ✦</div>
+              <div style={{ fontSize: 28, fontWeight: 500, fontStyle: "italic", marginTop: 6 }}>Your Journeys</div>
+            </header>
+            <div style={{ display: "flex", gap: 8, marginBottom: 20 }}>
+              <button onClick={createNewTrip} className="btn" style={{ flex: 1 }}><I.plus /> New Trip</button>
+              <button onClick={() => { setImportText(""); setImportError(""); setView("import"); }} className="btn btn-ghost" style={{ flex: 1 }}><I.download /> Join Trip</button>
+            </div>
+            {trips.length === 0 ? (
+              <div style={{ textAlign: "center", padding: 40, fontStyle: "italic", color: "#8a7c5e" }}>
+                <div style={{ fontSize: 36, opacity: 0.4, marginBottom: 12 }}>✦</div>
+                <div>No journeys yet. Start one, or join with an invite code.</div>
+              </div>
+            ) : (
+              trips.map((t) => (
+                <div key={t.id} className="card" style={{ padding: 16, marginBottom: 12, cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center" }} onClick={() => openTrip(t.id)}>
+                  <div>
+                    <div style={{ fontSize: 20, fontWeight: 500, fontStyle: "italic" }}>{t.name}</div>
+                    <div className="mono" style={{ fontSize: 10, color: "#5c5142", marginTop: 4, letterSpacing: "0.1em" }}>
+                      {t.people.length} TRAVELERS · {t.expenses.length} ENTRIES · {t.baseCurrency}
+                    </div>
+                  </div>
+                  <button onClick={(e) => { e.stopPropagation(); deleteTrip(t.id); }} style={{ background: "transparent", border: "none", cursor: "pointer", color: "#a4321a", padding: 6, fontSize: 16 }}><I.trash /></button>
+                </div>
+              ))
+            )}
+          </React.Fragment>
+        );
+      }
+
+      if (view === "import") {
+        return wrapper(
+          <React.Fragment>
+            <button onClick={() => setView("trips")} className="mono" style={{ background: "transparent", border: "none", cursor: "pointer", color: "#1f1a14", marginBottom: 16, display: "flex", alignItems: "center", gap: 6, fontSize: 11, letterSpacing: "0.1em" }}>
+              <I.arrow /> BACK
+            </button>
+            <div className="card" style={{ padding: 20 }}>
+              <div className="label">Join a Trip</div>
+              <div style={{ fontSize: 15, marginBottom: 16, lineHeight: 1.5 }}>
+                Paste the invite code your friend shared. It starts with <span className="mono" style={{ fontSize: 13 }}>TRIP-</span>.
+              </div>
+              <textarea value={importText} onChange={(e) => setImportText(e.target.value)} placeholder="TRIP-eyJ2IjoxLCJ0cmlwIjp7..." className="input" />
+              {importError && <div className="warn" style={{ marginTop: 12 }}><I.warn /> {importError}</div>}
+              <button onClick={importTrip} className="btn" style={{ marginTop: 16, width: "100%" }} disabled={!importText.trim()}>
+                <I.download /> Import Trip
+              </button>
+            </div>
+          </React.Fragment>
+        );
+      }
+
+      if (view === "share") {
+        const code = encodeTrip(currentTrip);
+        return wrapper(
+          <React.Fragment>
+            <button onClick={() => setView("ledger")} className="mono" style={{ background: "transparent", border: "none", cursor: "pointer", color: "#1f1a14", marginBottom: 16, display: "flex", alignItems: "center", gap: 6, fontSize: 11, letterSpacing: "0.1em" }}>
+              <I.arrow /> BACK
+            </button>
+            <div className="card" style={{ padding: 20 }}>
+              <div className="label">Share This Trip</div>
+              <div style={{ fontSize: 15, marginBottom: 16, lineHeight: 1.5 }}>
+                Send this code to your friends. They tap <strong>Join Trip</strong> and paste it.
+              </div>
+              <div className="code-box">{code}</div>
+              <button onClick={copyInviteCode} className="btn" style={{ marginTop: 16, width: "100%" }}>
+                <I.copy /> {copyStatus || "Copy Code"}
+              </button>
+              <div className="warn" style={{ marginTop: 16 }}>
+                <I.warn /> <span><strong>Snapshot, not live sync.</strong> The code contains a snapshot of the trip as it is right now. New expenses you add later need to be re-shared.</span>
+              </div>
+            </div>
+          </React.Fragment>
+        );
+      }
+
+      return wrapper(
+        <React.Fragment>
+          <button onClick={() => setView("trips")} className="mono" style={{ background: "transparent", border: "none", cursor: "pointer", color: "#1f1a14", marginBottom: 12, display: "flex", alignItems: "center", gap: 6, fontSize: 10, letterSpacing: "0.15em" }}>
+            <I.arrow /> ALL TRIPS
+          </button>
+          <header style={{ textAlign: "center", marginBottom: 20 }}>
+            <div className="stamp" style={{ marginBottom: 12 }}>✦ Travelers' Ledger ✦</div>
+            <input value={currentTrip.name} onChange={(e) => updateCurrentTrip((t) => ({ ...t, name: e.target.value }))} style={{ fontSize: 30, fontWeight: 500, background: "transparent", border: "none", borderBottom: "1px dashed #8a7c5e", textAlign: "center", fontStyle: "italic", width: "100%", outline: "none", color: "#1f1a14", padding: "4px 0", fontFamily: "'EB Garamond', Georgia, serif" }} />
+            <div className="mono" style={{ fontSize: 10, letterSpacing: "0.2em", color: "#5c5142", marginTop: 8 }}>
+              {currentTrip.people.length} TRAVELER{currentTrip.people.length !== 1 ? "S" : ""} · {currentTrip.expenses.length} ENTR{currentTrip.expenses.length !== 1 ? "IES" : "Y"}
+            </div>
+          </header>
+
+          <div className="card" style={{ padding: 12, marginBottom: 12, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <I.globe />
+              <span className="label" style={{ margin: 0 }}>Show in</span>
+              <select className="ccy-select" value={displayCurrency} onChange={(e) => setDisplayCurrency(e.target.value)}>
+                {CURRENCIES.map((c) => (<option key={c.code} value={c.code}>{c.code} {c.symbol}</option>))}
+              </select>
+            </div>
+            <button onClick={() => ensureRates(true)} className="mono" style={{ background: "transparent", border: `1px solid ${ratesBannerColor}`, color: ratesBannerColor, padding: "6px 10px", fontSize: 10, letterSpacing: "0.1em", cursor: "pointer", borderRadius: 2, display: "flex", alignItems: "center", gap: 6, fontWeight: 700 }} disabled={ratesLoading}>
+              <I.refresh /> {ratesBannerLabel} · {ratesFreshness.toUpperCase()}
+            </button>
+          </div>
+
+          {ratesSource === "fallback" && (
+            <div className="warn" style={{ marginBottom: 12 }}>
+              <I.warn /> <span><strong>Using offline approximate rates.</strong> Couldn't reach the live rate API. Tap to retry.</span>
+            </div>
+          )}
+          {excludedExpenseCount > 0 && (
+            <div className="warn" style={{ marginBottom: 12 }}>
+              <I.warn /> <span><strong>{excludedExpenseCount} expense{excludedExpenseCount > 1 ? "s" : ""}</strong> excluded (missing rate).</span>
+            </div>
+          )}
+
+          <nav style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 6, marginBottom: 24 }}>
+            {[
+              { k: "ledger", label: "Ledger", icon: I.receipt },
+              { k: "people", label: "People", icon: I.users },
+              { k: "settle", label: "Settle", icon: I.scale },
+              { k: "add", label: "Add", icon: I.plus, action: openAddExpense },
+              { k: "share", label: "Share", icon: I.share },
+            ].map(({ k, label, icon: Ic, action }) => (
+              <button key={k} onClick={action || (() => setView(k))} className="mono" style={{
+                background: view === k ? "#1f1a14" : "transparent",
+                color: view === k ? "#faf4e3" : "#1f1a14",
+                border: "1px solid #1f1a14",
+                padding: "10px 4px", fontSize: 9, letterSpacing: "0.05em",
+                textTransform: "uppercase", cursor: "pointer", fontWeight: 600,
+                display: "flex", flexDirection: "column", alignItems: "center", gap: 4,
+              }}>
+                <Ic /> {label}
+              </button>
+            ))}
+          </nav>
+
+          {view === "ledger" && (
+            <div>
+              {currentTrip.people.length > 0 && (
+                <div className="card" style={{ padding: 20, marginBottom: 20 }}>
+                  <div className="label">Balances · {displayCurrency}</div>
+                  {currentTrip.people.map((p) => {
+                    const b = balances[p.id] || 0;
+                    const owes = b < -0.01, owed = b > 0.01;
+                    return (
+                      <div key={p.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", padding: "10px 0", borderBottom: "1px dotted #c8b894" }}>
+                        <span style={{ fontSize: 20, fontWeight: 500 }}>{p.name}</span>
+                        <span className="mono" style={{ fontSize: 16, fontWeight: 700, color: owes ? "#a4321a" : owed ? "#2d5a2a" : "#5c5142" }}>
+                          {owes ? "owes " : owed ? "gets " : ""}{fmtDisplay(b)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="label" style={{ marginTop: 24 }}>Recent Entries</div>
+              {currentTrip.expenses.length === 0 ? (
+                <div style={{ textAlign: "center", padding: 32, fontStyle: "italic", color: "#8a7c5e" }}>
+                  The ledger is empty. Tap <strong>Add</strong> to record an expense.
+                </div>
+              ) : (
+                currentTrip.expenses.map((e) => {
+                  const converted = e.currency === displayCurrency ? null : convert(e.amount, e.currency, displayCurrency);
+                  return (
+                    <div key={e.id} className="card" style={{ padding: 16, marginBottom: 12 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+                        <div style={{ flex: 1 }}>
+                          <div style={{ fontSize: 18, fontWeight: 500 }}>{e.desc}</div>
+                          <div className="mono" style={{ fontSize: 10, letterSpacing: "0.1em", color: "#5c5142", marginTop: 4 }}>
+                            {nameOf(e.payerId).toUpperCase()} PAID · SPLIT {e.splitAmong.length} WAY{e.splitAmong.length !== 1 ? "S" : ""}
+                          </div>
+                        </div>
+                        <div style={{ textAlign: "right" }}>
+                          <div className="mono" style={{ fontSize: 18, fontWeight: 700 }}>{fmtNative(e.amount, e.currency)}</div>
+                          {e.currency !== displayCurrency && converted !== null && (
+                            <div className="mono" style={{ fontSize: 10, color: "#5c5142", marginTop: 2 }}>≈ {fmtNative(converted, displayCurrency)}</div>
+                          )}
+                          {e.currency !== displayCurrency && converted === null && (
+                            <div className="mono" style={{ fontSize: 10, color: "#a4321a", marginTop: 2 }}>no rate</div>
+                          )}
+                          <button onClick={() => deleteExpense(e.id)} style={{ background: "transparent", border: "none", cursor: "pointer", color: "#a4321a", marginTop: 4, padding: 4, fontSize: 14 }}><I.trash /></button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+
+          {view === "people" && (
+            <div>
+              <div className="card" style={{ padding: 20, marginBottom: 20 }}>
+                <div className="label">Base currency</div>
+                <select className="ccy-select" value={currentTrip.baseCurrency} onChange={(e) => updateCurrentTrip((t) => ({ ...t, baseCurrency: e.target.value }))} style={{ width: "100%", padding: "10px" }}>
+                  {CURRENCIES.map((c) => (<option key={c.code} value={c.code}>{c.code} — {c.name}</option>))}
+                </select>
+              </div>
+              <div className="card" style={{ padding: 20, marginBottom: 20 }}>
+                <div className="label">Add Traveler</div>
+                <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
+                  <input value={newPersonName} onChange={(e) => setNewPersonName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addPerson()} placeholder="Name..." className="input" />
+                  <button onClick={addPerson} className="btn"><I.plus /></button>
+                </div>
+              </div>
+              <div className="label">Travelers</div>
+              {currentTrip.people.length === 0 ? (
+                <div style={{ textAlign: "center", padding: 32, fontStyle: "italic", color: "#8a7c5e" }}>No travelers yet.</div>
+              ) : (
+                currentTrip.people.map((p) => (
+                  <div key={p.id} className="card" style={{ padding: 14, marginBottom: 10, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <span style={{ fontSize: 20, fontWeight: 500 }}>{p.name}</span>
+                    <button onClick={() => removePerson(p.id)} style={{ background: "transparent", border: "none", cursor: "pointer", color: "#a4321a", padding: 6, fontSize: 18 }}><I.x /></button>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {view === "add" && (
+            <div className="card" style={{ padding: 20 }}>
+              <div className="label">New Entry</div>
+              <div style={{ marginBottom: 20 }}>
+                <div className="label">Description</div>
+                <input value={expenseDesc} onChange={(e) => setExpenseDesc(e.target.value)} placeholder="Dinner at the harbor..." className="input" />
+              </div>
+              <div style={{ marginBottom: 20 }}>
+                <div className="label">Amount</div>
+                <div style={{ display: "flex", gap: 10, alignItems: "flex-end" }}>
+                  <input type="number" inputMode="decimal" value={expenseAmount} onChange={(e) => setExpenseAmount(e.target.value)} placeholder="0.00" className="input mono" style={{ fontSize: 28, flex: 1 }} />
+                  <select className="ccy-select" value={expenseCurrency} onChange={(e) => setExpenseCurrency(e.target.value)} style={{ padding: "12px 10px" }}>
+                    {CURRENCIES.map((c) => (<option key={c.code} value={c.code}>{c.code} {c.symbol}</option>))}
+                  </select>
+                </div>
+                {expenseAmount && expenseCurrency !== currentTrip.baseCurrency && (() => {
+                  const conv = convert(parseFloat(expenseAmount) || 0, expenseCurrency, currentTrip.baseCurrency);
+                  return (
+                    <div className="mono" style={{ fontSize: 10, color: conv === null ? "#a4321a" : "#5c5142", marginTop: 6, letterSpacing: "0.1em" }}>
+                      {conv === null ? "NO RATE AVAILABLE" : `≈ ${fmtNative(conv, currentTrip.baseCurrency)} ${currentTrip.baseCurrency}`}
+                    </div>
+                  );
+                })()}
+              </div>
+              <div style={{ marginBottom: 20 }}>
+                <div className="label">Paid by</div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  {currentTrip.people.map((p) => (<button key={p.id} onClick={() => setPayerId(p.id)} className={`chip ${payerId === p.id ? "active" : ""}`}>{p.name}</button>))}
+                </div>
+              </div>
+              <div style={{ marginBottom: 24 }}>
+                <div className="label">Split between</div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  {currentTrip.people.map((p) => (
+                    <button key={p.id} onClick={() => toggleSplit(p.id)} className={`chip ${splitAmong.includes(p.id) ? "active" : ""}`}>
+                      {splitAmong.includes(p.id) && <span style={{ marginRight: 4 }}>✓</span>}{p.name}
+                    </button>
+                  ))}
+                </div>
+                {expenseAmount && splitAmong.length > 0 && (
+                  <div className="mono" style={{ fontSize: 11, color: "#5c5142", marginTop: 10, letterSpacing: "0.1em" }}>
+                    {fmtNative(parseFloat(expenseAmount) / splitAmong.length, expenseCurrency)} PER PERSON
+                  </div>
+                )}
+              </div>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button onClick={() => setView("ledger")} className="btn btn-ghost" style={{ flex: 1 }}>Cancel</button>
+                <button onClick={saveExpense} className="btn" style={{ flex: 2 }} disabled={!payerId || !expenseAmount || parseFloat(expenseAmount) <= 0 || splitAmong.length === 0}>Record Entry</button>
+              </div>
+            </div>
+          )}
+
+          {view === "settle" && (
+            <div className="card" style={{ padding: 20 }}>
+              <div className="label">Settlement · {displayCurrency}</div>
+              {settlements.length === 0 ? (
+                <div style={{ textAlign: "center", padding: 24, fontStyle: "italic", color: "#5c5142", fontSize: 18 }}>All settled. ✦</div>
+              ) : (
+                <div>
+                  <div className="mono" style={{ fontSize: 10, color: "#5c5142", marginBottom: 16, letterSpacing: "0.15em" }}>MINIMUM TRANSFERS TO BALANCE THE BOOKS</div>
+                  {settlements.map((s, i) => (
+                    <div key={i} style={{ padding: "14px 0", borderBottom: i < settlements.length - 1 ? "1px dashed #c8b894" : "none", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <div style={{ fontSize: 17 }}><strong>{s.from}</strong> <span className="mono" style={{ color: "#5c5142", fontSize: 11 }}>→</span> <strong>{s.to}</strong></div>
+                      <div className="mono" style={{ fontSize: 16, fontWeight: 700 }}>{fmtDisplay(s.amount)}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <footer className="mono" style={{ textAlign: "center", marginTop: 40, fontSize: 9, letterSpacing: "0.3em", color: "#8a7c5e" }}>
+            ✦ KEEP YOUR LEDGER HONEST ✦
+          </footer>
+        </React.Fragment>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById("root"));
+    root.render(<App />);
+  </script>
+</body>
+</html>
